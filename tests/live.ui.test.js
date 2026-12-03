@@ -16,7 +16,7 @@ const T0 = { lat: -27.5, lon: 153.0 };
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  await page.evaluateOnNewDocument((u, l) => { try { localStorage.setItem('agronica-mistletoe-share-v1', '{"asked":true}'); localStorage.setItem('mm-tile-url', u); localStorage.setItem('mm-label-url', l); } catch (e) {} }, tiles.imagery, tiles.labels);
+  await page.evaluateOnNewDocument((u, l) => { try { localStorage.setItem('agronica-mistletoe-share-v1', '{"asked":true,"email":"tester@example.com"}'); localStorage.setItem('mm-tile-url', u); localStorage.setItem('mm-label-url', l); } catch (e) {} }, tiles.imagery, tiles.labels);
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const cdp = await page.createCDPSession();
   const setPos = p => cdp.send('Emulation.setGeolocationOverride', { latitude: p.lat, longitude: p.lon, accuracy: 5 });
