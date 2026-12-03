@@ -194,13 +194,21 @@
   <div class="sheet-head"><b>Marks</b><span id="listCount" class="dim"></span></div>
   <ul id="list"></ul>
 </div>
-<div id="share" class="hidden" role="dialog" aria-label="Research and data sharing">
+<div id="share" class="hidden" role="dialog" aria-labelledby="shTitle" aria-label="Welcome">
   <div class="sheet-head"><b id="shTitle">Welcome</b><button id="shClose" class="soft small" type="button"><svg class="ic"><use href="#i-x"/></svg><span>Close</span></button></div>
   <div id="shBody">
     <img src="img/agronica-logo.svg" alt="Agronica" class="about-logo">
     <div class="card sh-hero">
       <h2>G'day, and welcome to Mistletoe Marker!</h2>
-      <p>This free app from <b>Agronica</b> lets you walk your rows, tap LEFT or RIGHT when you pass mistletoe, and keep a GPS record you can export as KML and use to find those clumps again later. It works offline.</p>
+      <p>This free app from <b>Agronica</b> lets you walk your rows and keep a GPS record you can export as KML. It works offline.</p>
+      <p id="shNeedEmail"><b>Enter your email address to continue.</b> It is saved on this phone. Sharing your marks for research is completely optional and stays off unless you tick it.</p>
+    </div>
+    <div class="card sh-email">
+      <div class="card-title">Your email <span class="sh-req">Required</span></div>
+      <p id="shEmailHelp" class="dim small-txt">Required to use Mistletoe Marker. Saved on this phone, and sent to Agronica only if you opt in to research sharing.</p>
+      <div class="field"><label for="shEmail">Email address</label><input id="shEmail" type="email" autocomplete="email" maxlength="120" inputmode="email" enterkeyhint="done" required aria-required="true" aria-describedby="shEmailHelp shMsg"></div>
+    </div>
+    <div class="card sh-hero">
       <p>Agronica is building a <b>mistletoe modelling database</b> to research the <b>distribution and severity of mistletoe across districts</b>. If you're happy to help, you can share your marks with us. It's completely optional.</p>
       <p class="sh-benefit"><svg class="ic"><use href="#i-check"/></svg><span>Sharers can request access to the combined district mistletoe data.</span></p>
     </div>
@@ -210,19 +218,16 @@
         <li>Mark locations, type (mistletoe or other issue), left/right side and time</li>
         <li>Optional severity (Light / Moderate / Heavy) and variety</li>
         <li>Optional thinned GPS track of where you walked</li>
-        <li>A random device ID. <b>No name</b> unless you choose to add one below</li>
+        <li>A random device ID. <b>No name</b>, farm or district unless you add them below. Your email is included only if you opt in</li>
       </ul>
       <p class="dim small-txt">Used for research into mistletoe distribution and severity. Turn sharing off anytime in Menu &rarr; Research &amp; data sharing: uploads stop and anything still queued on your phone is deleted. Data already received stays in the research database - email jonathan@agronicaag.com to ask for removal.</p>
     </div>
     <div class="card sh-fields"><div class="card-title">Optional details</div>
       <div class="field"><label for="shName">Name</label><input id="shName" type="text" autocomplete="name" maxlength="80"></div>
-      <div class="field"><label for="shEmail">Email</label><input id="shEmail" type="email" autocomplete="email" maxlength="120" inputmode="email"></div>
       <div class="field"><label for="shFarm">Farm / business</label><input id="shFarm" type="text" maxlength="80"></div>
       <div class="field"><label for="shDistrict">District</label><input id="shDistrict" type="text" maxlength="60" placeholder="e.g. Bundaberg, Gympie, Northern Rivers"></div>
       <div class="field"><label for="shVar">Default macadamia variety</label><select id="shVar"></select><input id="shVarOther" class="hidden" type="text" maxlength="40" placeholder="Variety name" aria-label="Other variety"></div>
     </div>
-    <div id="shMsg" role="status" class="sh-err"></div>
-    <div class="sh-btns"><button id="shSave" class="start" type="button">Save</button><button id="shNotNow" class="soft" type="button">Not now</button></div>
     <div id="shSyncCard" class="card"><div class="card-title">Sync &amp; collaboration</div>
       <div id="shStatus" role="status" class="sh-status"></div>
       <button id="shSync" class="soft full" type="button"><svg class="ic"><use href="#i-upload"/></svg><span>Sync now</span></button>
@@ -242,7 +247,25 @@
     </div>
     <p class="dim small-txt sh-foot">Questions? Ask Macca (the ? button) or contact Agronica from About.</p>
   </div>
+  <div class="sh-dock">
+    <div id="shMsg" role="status" class="sh-err"></div>
+    <div class="sh-btns"><button id="shSave" class="start" type="button">Save &amp; get started</button><button id="shNotNow" class="soft" type="button">Not now</button></div>
+  </div>
 </div>
+<script>
+(function () {
+  var ok = false;
+  try {
+    var s = JSON.parse(localStorage.getItem('agronica-mistletoe-share-v1') || '{}');
+    ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s && s.email || '').trim());
+  } catch (e) { ok = false; }
+  if (!ok) {
+    document.documentElement.classList.add('email-locked');
+    var el = document.getElementById('share');
+    if (el) { el.classList.add('gate'); el.classList.remove('hidden'); el.setAttribute('aria-modal', 'true'); }
+  }
+})();
+</script>
 <div id="about" class="hidden" role="dialog" aria-label="About Agronica">
   <div class="sheet-head"><b>About Agronica</b><button id="closeAbout" class="soft small"><svg class="ic"><use href="#i-x"/></svg><span>Close</span></button></div>
   <div id="aboutBody"></div>

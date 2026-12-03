@@ -61,9 +61,12 @@
     function deviceId() { if (!S.deviceId || !UUID_RE.test(S.deviceId)) { S.deviceId = uuid(); saveS(); } return S.deviceId; }
     function settings() { return Object.assign({}, S); }
     function setProfile(p) {
+      if (p && p.email != null && !validEmail(p.email)) return false;   // never store a blank or invalid address, and don't apply the rest of the edit
       ['name', 'email', 'farm', 'district', 'variety', 'varietyOther'].forEach(function (k) { if (p && p[k] != null) S[k] = String(p[k]).trim(); });
       saveS();
+      return true;
     }
+    function hasEmail() { return validEmail(S.email); }
     function markAsked() { S.asked = true; saveS(); }
     function setOptIn(on) {
       on = !!on;
@@ -326,7 +329,7 @@
       return { optIn: S.optIn, asked: S.asked, queuedMarks: Q.marks.length, queuedTrack: Q.track.length, lastSync: S.lastSync, lastError: S.lastError, fails: S.fails,
         retryAt: S.retryAt, pendingAccess: Q.access.length, canRequest: canRequest(), deviceId: S.deviceId, dropped: Q.dropped.length, access: a.status };
     }
-    return { settings: settings, setProfile: setProfile, setOptIn: setOptIn, markAsked: markAsked, deviceId: deviceId, defaultVariety: defaultVariety,
+    return { settings: settings, setProfile: setProfile, hasEmail: hasEmail, setOptIn: setOptIn, markAsked: markAsked, deviceId: deviceId, defaultVariety: defaultVariety,
       enqueueMark: enqueueMark, updateMark: updateMark, removeMark: removeMark, addTrack: addTrack, flush: flush, kick: kick, status: status,
       canRequest: canRequest, requestAccess: requestAccess, flushAccess: flushAccess, checkAccess: checkAccess, accessInfo: accessInfo, fetchDownload: fetchDownload,
       mailtoUrl: mailtoUrl, buildPayload: buildPayload, queue: function () { return Q; } };
@@ -340,7 +343,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var C = createCore({ cfg: root.MM_CONFIG, storage: root.localStorage, fetch: function (u, o) { return root.fetch(u, o); },
     online: function () { return navigator.onLine !== false; }, onChange: function () { refresh(); } });
-  var firstRun = false;
+  var gate = false;
 
   function fillVarieties(sel) {
     sel.innerHTML = '<option value="">(not set)</option>' + VARIETIES.map(function (v) { return '<option value="' + v + '">' + v + '</option>'; }).join('');
@@ -376,29 +379,61 @@
     $('shName').value = s.name; $('shEmail').value = s.email; $('shFarm').value = s.farm; $('shDistrict').value = s.district;
     $('shVar').value = s.variety || ''; $('shVarOther').value = s.varietyOther; $('shVarOther').classList.toggle('hidden', s.variety !== 'Other');
   }
-  function openShare(first) {
-    firstRun = !!first;
+  function needsEmail() { return !validEmail(C.settings().email); }
+  function emailProblem(raw) {
+    var e = String(raw || '').trim();
+    if (!e) return 'Enter your email address to use Mistletoe Marker.';
+    if (!validEmail(e)) return 'That email address does not look right.';
+    return '';
+  }
+  function lock(on) {
+    gate = !!on;
+    document.documentElement.classList.toggle('email-locked', gate);
+    $('share').classList.toggle('gate', gate);
+    if (gate) $('share').setAttribute('aria-modal', 'true'); else $('share').removeAttribute('aria-modal');
+    $('shClose').hidden = gate; $('shNotNow').hidden = gate;
+    Array.prototype.forEach.call(document.body.children, function (el) {
+      if (el.id === 'share') return;
+      if (gate) el.setAttribute('inert', ''); else el.removeAttribute('inert');
+    });
+  }
+  function hideShare() { lock(false); $('share').classList.add('hidden'); }
+  function openShare(asWelcome) {
+    var welcome = !!asWelcome || needsEmail();
+    lock(needsEmail());
     loadForm(); refresh();
     $('shAccess').classList.add('hidden');
-    $('shSyncCard').classList.toggle('hidden', firstRun); $('share').classList.toggle('settings', !firstRun);
-    $('shTitle').textContent = firstRun ? 'Welcome' : 'Research & data sharing';
-    $('shNotNow').textContent = firstRun ? 'Not now' : 'Cancel';
-    $('shSave').textContent = firstRun ? 'Save & get started' : 'Save';
-    $('sheet').classList.add('hidden'); if ($('help')) $('help').classList.add('hidden');
-    $('share').classList.remove('hidden'); $('share').scrollTop = 0;
-    if (!firstRun) C.checkAccess().then(refresh);
+    $('shMsg').textContent = ''; $('shEmail').removeAttribute('aria-invalid');
+    $('shSyncCard').classList.toggle('hidden', welcome); $('share').classList.toggle('settings', !welcome);
+    $('shTitle').textContent = welcome ? 'Welcome' : 'Research & data sharing';
+    $('share').setAttribute('aria-label', welcome ? 'Welcome. Email required to continue' : 'Research and data sharing');
+    $('shNotNow').textContent = welcome ? 'Not now' : 'Cancel';
+    $('shSave').textContent = welcome ? 'Save & get started' : 'Save';
+    $('sheet').classList.add('hidden'); if ($('help')) $('help').classList.add('hidden'); if ($('about')) $('about').classList.add('hidden');
+    $('share').classList.remove('hidden');
+    if ($('shBody')) $('shBody').scrollTop = 0;
+    if (!welcome) C.checkAccess().then(refresh);
+    if (gate) setTimeout(function () { try { $('shEmail').focus({ preventScroll: true }); } catch (e) { try { $('shEmail').focus(); } catch (e2) { /* ignore */ } } }, 60);
   }
-  function closeShare() { $('share').classList.add('hidden'); if (firstRun) C.markAsked(); firstRun = false; }
+  function closeShare() {
+    if (needsEmail()) return;
+    hideShare(); C.markAsked();
+  }
   function save() {
     var on = $('shOpt').checked, was = C.settings().optIn;
     var email = $('shEmail').value.trim();
-    if (email && !validEmail(email)) { $('shMsg').textContent = 'That email address does not look right - fix it or leave it blank.'; $('shEmail').focus(); return; }
-    $('shMsg').textContent = '';
-    C.setProfile({ name: $('shName').value, email: email, farm: $('shFarm').value, district: $('shDistrict').value, variety: $('shVar').value, varietyOther: $('shVarOther').value });
+    var problem = emailProblem(email);
+    if (problem || C.setProfile({ name: $('shName').value, email: email, farm: $('shFarm').value, district: $('shDistrict').value, variety: $('shVar').value, varietyOther: $('shVarOther').value }) === false) {
+      $('shMsg').textContent = problem || 'Enter a valid email address.';
+      $('shEmail').setAttribute('aria-invalid', 'true');
+      try { $('shEmail').focus(); $('shEmail').scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ }
+      return;
+    }
+    $('shMsg').textContent = ''; $('shEmail').removeAttribute('aria-invalid');
     C.setOptIn(on); C.markAsked();
     if (window.App && window.App.getVariety && !window.App.getVariety() && C.defaultVariety()) window.App.setVariety(C.defaultVariety());
     var msgTxt = on ? (was ? 'Saved - sharing stays ON' : 'Thanks! Sharing is ON - your new marks will be sent to Agronica') : (was ? 'Sharing turned OFF - queue cleared' : 'Saved - sharing is OFF');
-    firstRun = false; $('share').classList.add('hidden');
+    hideShare();
     if (window.App && window.App.toast) window.App.toast(msgTxt, 4500);
     if (on) C.flush(true).then(function () { return C.checkAccess(); }).then(refresh);
     refresh();
@@ -486,7 +521,21 @@
   function init() {
     fillVarieties($('shVar')); fillVarieties($('varSel'));
     $('shVar').onchange = function () { $('shVarOther').classList.toggle('hidden', $('shVar').value !== 'Other'); };
-    $('shSave').onclick = save; $('shNotNow').onclick = closeShare; $('shClose').onclick = closeShare;
+    $('shSave').onclick = save;
+    $('shNotNow').onclick = function (e) { if (needsEmail()) { e.preventDefault(); e.stopPropagation(); return; } closeShare(); };
+    $('shClose').onclick = function (e) { if (needsEmail()) { e.preventDefault(); e.stopPropagation(); return; } closeShare(); };
+    $('shEmail').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' && e.key !== 'Esc') return;
+      if ($('share').classList.contains('hidden') || !needsEmail()) return;
+      e.preventDefault(); e.stopPropagation();
+    }, true);
+    $('share').addEventListener('click', function (e) {
+      if (!needsEmail()) return;
+      if (e.target === $('share') || e.target === $('shBody') || (e.target.classList && e.target.classList.contains('sheet-head'))) {
+        e.preventDefault(); e.stopPropagation();
+      }
+    });
     $('shSync').onclick = syncNow; $('shReq').onclick = openAccess; $('shReqSend').onclick = sendAccess;
     $('shReqMail').onclick = function (e) { e.preventDefault(); var s = C.settings(); var v = reqValues(); location.href = C.mailtoUrl({ name: v.name, email: v.email, farm: s.farm, district: s.district, deviceId: s.deviceId, message: v.message }); };
     $('shDlKml').onclick = function () { dl('kml'); }; $('shDlCsv').onclick = function () { dl('csv'); }; $('shPooled').onclick = loadPooled;
@@ -498,8 +547,9 @@
     window.addEventListener('online', function () { C.flush(false); });
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { C.flush(false); C.checkAccess().then(refresh); } });
     setInterval(function () { C.flush(false); }, 5 * 60 * 1000);
-    refresh(); C.kick(); C.flush(false); C.checkAccess().then(refresh);
-    if (!C.settings().asked) setTimeout(function () { if (!C.settings().asked) openShare(true); }, 500);
+    refresh();
+    if (needsEmail()) openShare(true); else document.documentElement.classList.remove('email-locked');
+    C.kick(); C.flush(false); C.checkAccess().then(refresh);
   }
 
   root.Share = { core: C, openShare: openShare, closeShare: closeShare, markAdded: function (m, sid) { C.enqueueMark(m, sid); },
