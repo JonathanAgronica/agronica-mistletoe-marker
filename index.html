@@ -40,6 +40,7 @@
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
     <symbol id="i-help" viewBox="0 0 24 24"><path d="M9.2 9a2.9 2.9 0 1 1 4.2 2.6c-.9.5-1.4 1.1-1.4 2.1M12 17.2v.1" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
     <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 13a8 8 0 1 0 2.2-5.5M4 4v5h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </defs>
 </svg>
 
@@ -53,8 +54,12 @@
   <!-- ============ MARK ============ -->
   <section id="viewMark" class="view active" aria-label="Mark mode">
     <div class="toprow"><button id="aboutLink" class="mini-link js-about" type="button">About</button><img src="img/agronica-logo.svg" alt="" class="brand" aria-hidden="true"><button id="helpFab" class="help-fab js-help" type="button" aria-label="Ask Macca, the Mistletoe Marker Helper" title="Ask Macca"><img src="img/helper.png" alt="" width="40" height="40"><b>?</b></button></div>
-    <div class="top">
-      <div id="info" class="card">
+      <div class="top">
+        <div id="backupOffer" class="backup-offer hidden" role="region" aria-label="Backup">
+          <span id="backupOfferTxt">Back up this session?</span>
+          <span class="backup-offer-btns"><button id="backupNow" type="button">Back up</button><button id="backupLater" type="button">Later</button></span>
+        </div>
+        <div id="info" class="card">
         <div class="row"><span>Lat</span><b id="lat">–</b></div>
         <div class="row"><span>Lon</span><b id="lon">–</b></div>
         <div class="row"><span>Accuracy</span><b id="acc">–</b></div>
@@ -181,6 +186,8 @@
   <div class="actions">
     <button id="exportBtn" class="act"><svg class="ic"><use href="#i-share"/></svg>Export / Share KML</button>
     <button id="importBtn" class="act"><svg class="ic"><use href="#i-upload"/></svg>Import KML</button>
+    <div id="backupCard" class="backup-card"><b id="backupWhen">Last backup: never</b><div id="backupHint"></div><div id="persistStatus" class="dim" data-state="unknown">Phone storage: not requested yet</div><div id="deviceIdLine" class="device-id">Device id: not created yet</div></div>
+    <button id="restoreBtn" class="act" type="button"><svg class="ic"><use href="#i-restore"/></svg>Restore marks</button>
     <button id="menuShare" class="act"><svg class="ic"><use href="#i-leaf"/></svg><span>Research &amp; data sharing<small id="menuShareSub" class="dim"></small></span></button>
     <div class="act varcard"><label for="varSel">Variety (this session)</label><select id="varSel"></select><input id="varOther" class="hidden" type="text" maxlength="40" placeholder="Variety name" aria-label="Other variety"></div>
     <button id="menuAbout" class="act"><svg class="ic"><use href="#i-globe"/></svg>About Agronica</button>
@@ -290,6 +297,60 @@
     <button id="catCancel" class="cat-cancel">Cancel</button>
   </div>
 </div>
+<div id="restore" class="hidden" role="dialog" aria-label="Restore marks">
+  <div class="sheet-head"><b id="restoreTitle">Restore marks</b><button id="closeRestore" class="soft small" type="button"><svg class="ic"><use href="#i-x"/></svg><span>Close</span></button></div>
+  <div id="restoreBody">
+    <p class="restore-lead">Restore adds marks to the ones already on this phone. It never deletes them. Marks with the same id are skipped, and restored marks are not sent to the research database.</p>
+    <p id="restoreResult" class="restore-result" role="status"></p>
+    <div class="card">
+      <div class="card-title">From a backup file</div>
+      <p class="dim small-txt">A backup from this app, or any KML with points.</p>
+      <button id="restoreFileBtn" class="soft full" type="button"><svg class="ic"><use href="#i-upload"/></svg><span>Choose KML</span></button>
+      <input type="file" id="restoreFile" accept=".kml,application/vnd.google-earth.kml+xml,application/xml,text/xml,*/*" hidden>
+      <p id="restoreFileMsg" class="restore-msg" role="status"></p>
+    </div>
+    <div class="card" id="restoreSafetyCard">
+      <div class="card-title">Safety copy on this phone</div>
+      <p id="restoreSafetyInfo" class="dim small-txt">Checking the safety copy…</p>
+      <button id="restoreSafetyBtn" class="soft full" type="button" disabled>Preview safety copy</button>
+    </div>
+    <div class="card" id="restoreDeviceCard">
+      <div class="card-title">Device id</div>
+      <p class="dim small-txt">AgronicaWorld needs the device id that uploaded the marks. Copy it from the Menu, or take the one stored in a backup.</p>
+      <input id="restoreDeviceId" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" aria-label="Device id">
+      <button id="restoreSaveDevice" class="soft full" type="button">Save device id</button>
+      <div id="restoreAdopt" class="hidden">
+        <p id="restoreAdoptTxt"></p>
+        <button id="restoreAdoptBtn" class="soft full" type="button">Use this device id</button>
+      </div>
+      <p id="restoreDeviceMsg" class="restore-msg" role="status"></p>
+    </div>
+    <div class="card" id="restoreCodeCard">
+      <div class="card-title">Email me a code</div>
+      <p class="dim small-txt">Lost the device id? Request a 6-digit code for the email you used when sharing. If you still know the device id, use Fetch my marks below.</p>
+      <label class="dim small-txt" for="restoreCodeEmail">Email</label>
+      <input id="restoreCodeEmail" type="email" autocomplete="email" inputmode="email" maxlength="120" aria-label="Email for restore code">
+      <button id="restoreCodeBtn" class="soft full" type="button"><svg class="ic"><use href="#i-mail"/></svg><span>Email me a code</span></button>
+      <label class="dim small-txt" for="restoreCode">6-digit code</label>
+      <input id="restoreCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" enterkeyhint="done" aria-label="6-digit code">
+      <button id="restoreVerifyBtn" class="soft full" type="button">Restore with code</button>
+      <p id="restoreCodeMsg" class="restore-msg" role="status"></p>
+    </div>
+    <div class="card" id="restoreServerCard" data-state="ready">
+      <div class="card-title">From AgronicaWorld</div>
+      <p id="restoreServerNote" class="dim small-txt">When you know the device id, fetch the marks shared from that phone and the email saved on this phone.</p>
+      <button id="restoreServerBtn" class="soft full" type="button"><svg class="ic"><use href="#i-globe"/></svg><span>Fetch my marks</span></button>
+      <p id="restoreServerMsg" class="restore-msg" role="status"></p>
+    </div>
+    <div id="restorePreview" class="card hidden">
+      <div class="card-title">Preview</div>
+      <p id="restorePreviewTxt"></p>
+      <p class="restore-keep">Category, side, colour, severity, variety and session are kept. Restored marks are not sent to the research database.</p>
+      <button id="restoreConfirm" class="start full" type="button">Add marks</button>
+      <button id="restoreCancel" class="soft full" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
 <div id="toast" role="status"></div>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="config.js"></script>
@@ -299,6 +360,7 @@
 <script src="app.js"></script>
 <script src="find.js"></script>
 <script src="extras.js"></script>
+<script src="backup.js"></script>
 <script src="share.js"></script>
 </body>
 </html>

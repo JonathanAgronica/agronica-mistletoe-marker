@@ -83,9 +83,11 @@
     var changed = s.points.length !== marks.length;
     s.points = marks.map(function (m, i) {
       var k = markKey(m), o = old[k];
-      if (!o || o.lat !== m.lat || o.lon !== m.lon || o.cat !== (m.cat || '')) changed = true;
+      var st = (o && o.status) ? o.status : (m.status === 'found' || m.status === 'treated' ? m.status : '');
+      var fts = (o && o.foundTs) ? o.foundTs : (st ? (m.foundTs || 0) : 0);
+      if (!o || o.lat !== m.lat || o.lon !== m.lon || o.cat !== (m.cat || '') || (o.status || '') !== st) changed = true;
       return { id: o ? o.id : 'lv-' + k, key: k, n: m.n || (i + 1), name: m.name || KML.markName(m), side: m.side || '', cat: m.cat || '',
-        lat: m.lat, lon: m.lon, ts: m.ts || 0, status: o ? o.status : '', foundTs: o ? o.foundTs : 0, sev: m.sev || '', variety: m.variety || '' };
+        lat: m.lat, lon: m.lon, ts: m.ts || 0, status: st, foundTs: fts, sev: m.sev || '', variety: m.variety || '' };
     });
     if (window.App && window.App.sessionName) s.name = window.App.sessionName();
     return changed;
