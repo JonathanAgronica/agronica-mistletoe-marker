@@ -5,7 +5,7 @@ Offline-capable PWA (plain HTML/CSS/JS) for marking mistletoe on the LEFT or RIG
 Live: https://jonathanagronica.github.io/agronica-mistletoe-marker/
 
 ## Modes (bottom tabs)
-**Mark** – press START, then the huge LEFT / RIGHT buttons to drop a GPS mark. Menu: export/share KML, import KML, clear.
+**Mark** – press START, then the huge LEFT / RIGHT buttons to drop a GPS mark. Menu: export/share KML, import KML, backup status, restore, clear.
 
 **Other Left / Other Right** (Mark tab, under the big buttons) – opens a quick bottom sheet: *Broken irrigation*, *Phytophthora treatment*, *Nutritional issue*, *Missing tree* (or Cancel). Records a mark at the position where the button was tapped, e.g. `L-5 Broken irrigation`. KML export uses a distinct icon colour/shape per category (10 styles: `markL`/`markR` blue/orange circles, and `cat-<type>-L`/`-R` dark/light shades: irrigation cyan water drop, phytophthora purple triangle, nutrition pink square, missing tree green cross; older `#cat-<type>` exports still import) and writes `Category:` in the description plus `cat` in ExtendedData; import restores it. Shown in the marks list and maps.
 
@@ -46,8 +46,89 @@ Live: https://jonathanagronica.github.io/agronica-mistletoe-marker/
 - Menu -> Research & data sharing, and the collaborative-data request form, open with that email filled in. It can be changed there, but not cleared or replaced with an invalid address.
 - Sharing marks for research is still optional and **off** until the checkbox is ticked. The email stays on the phone either way. It is included in an upload only if you opt in.
 
+## v17: backup and restore
+Marks, tracks and Find sessions still start in localStorage. v17 adds a way back if that store is cleared.
+
+- **Keep storage.** The first time an email is saved, and again on the first START, the app calls `navigator.storage.persist()`. It never waits on that call. Menu shows `Phone storage: kept`, `Phone storage: asking…`, or why the browser would not keep it.
+- **Backup prompt.** Pressing STOP offers a one-tap KML backup when there are marks not in the last backup (`Back up` / `Later`). It uses the same KML export (share sheet, or a download). The offer is a bar on the Mark screen, not a dialog, and it hides again when you press START. Every 25 new marks the same bar can appear; Later dismisses that count. Menu shows `Last backup: <time>` and a short note when marks have not been backed up (including `for a while` after 12 hours).
+- **Safety copy.** Each save also writes the marks, track and device id into IndexedDB (`agronica-mistletoe-safety`), a second store. An empty session does not wipe that copy.
+- **Restore** (Menu -> Restore marks) merges. It never deletes marks already on the phone. The same mark id is skipped; a point with no id is skipped when side, time and position match. You see the new/duplicate counts before confirming. Category, side (and therefore colour), severity, variety, session and found/treated status are kept. Restored marks are marked imported and are not uploaded.
+- **Device id.** Menu shows the current device id so it can be written down. A backup KML stores it in Document `ExtendedData` (`deviceId`). The safety copy stores it too. Restore offers **Use this device id** when a file or safety copy has a different UUID, and the Restore screen has a field to paste one. Saving it does not upload old marks.
+- **AgronicaWorld restore** is on when `RESTORE_ENABLED` is true. **Email me a code** is for when the device id is lost: `POST /restore/request` with the email, then `POST /restore/verify` with the 6-digit code. The success text is only "If this email has shared marks, a 6-digit code is on its way. It's valid for 10 minutes." Delivery itself waits on a mail provider. **Fetch my marks** stays available when the device id is known (`GET /my-marks`).
+
+### Restore contract (live)
+`GET https://170-64-148-102.sslip.io/api/mistletoe/my-marks?deviceId=<uuid>&email=<email>`
+
+Header: `X-Ingest-Key` (the same value as `INGEST_KEY` in `config.js`). No body. Method is GET only.
+
+CORS: the server allows the origin `https://jonathanagronica.github.io` only. Preflight is 204, allows methods `GET, OPTIONS`, allows headers `Content-Type, X-Ingest-Key`, and exposes `Retry-After`.
+
+`deviceId` must be a UUID. `email` is the address saved on the phone. Both are required. The app does not call this without a UUID.
+
+**200** `{ok:true, marks, sessions}`
+
+`marks` and `sessions` are arrays. Both are empty when nothing matches, including a wrong email. The app then shows `No shared marks found for this device and email` and does not change local marks.
+
+Mark:
+
+```json
+{"id":"abc","sessionId":"S1","t":1700000000000,"lat":-25.1,"lon":152.3,"acc":4.2,"side":"L","category":"mistletoe","severity":"heavy","variety":"A16","status":"found"}
+```
+
+- `t` is epoch milliseconds.
+- `side` is `L` or `R`.
+- `acc`, `severity`, `variety` and `status` may be omitted.
+- `severity` is `light`, `moderate` or `heavy` (stored on the mark as `sev`).
+- `status` is `found` or `treated`. Find shows that tick when these marks are used as the current set.
+- `category` uses the upload names. The app maps them back to local values: `mistletoe` -> `''`, `broken-irrigation` -> `irrigation`, `phytophthora` -> `phytophthora`, `nutrition` -> `nutrition`, `missing-tree` -> `missing`.
+
+Session:
+
+```json
+{"sessionId":"S1","firstSubmittedAt":"2023-11-14T22:13:20.000Z","lastSubmittedAt":"2023-11-14T23:00:00.000Z","variety":"A16","markCount":2,"trackPointCount":1,"track":[{"lat":-25.1,"lon":152.3,"time":"2023-11-14T22:13:20.000Z"}]}
+```
+
+`track[].time` is an ISO string or null. A session `variety` is copied onto a mark only when that mark has none. Tracks are added beside the current track and do not replace it when one is already there.
+
+**400** `{ok:false, error}` when `deviceId` or `email` is missing or bad. The app shows `error`.
+
+**401** bad `X-Ingest-Key`. The app shows `AgronicaWorld refused the restore key.`
+
+**404** `{ok:false, error:"email_restore_unavailable"}` when the query has an email and no device id. That GET does not send a code. Use the code routes below. The app shows `Email-only restore is not available. Enter the device id from the Menu or from a backup.`
+
+### Email code (lost device id)
+Both routes are `POST` with a JSON body, header `X-Ingest-Key`, header `Content-Type: application/json`, and `Cache-Control: no-store` (request and response). CORS is the origin `https://jonathanagronica.github.io`. The same limits apply to both: 429 with `Retry-After`. Request is limited to 3 per email per hour and 10 per IP per hour.
+
+`POST https://170-64-148-102.sslip.io/api/mistletoe/restore/request`
+
+Body: `{"email":"grower@example.com"}`
+
+- **200** `{ok:true, emailed:true}` for any well-formed email. It does not say whether that address is on file. The app shows exactly: `If this email has shared marks, a 6-digit code is on its way. It's valid for 10 minutes.`
+- **400** bad email.
+- **401** bad key. The app shows `AgronicaWorld refused the restore key.`
+- **429** `Retry-After`. The app shows `Try again in N minutes.`
+
+A code lasts 10 minutes, works once, and is cleared after 5 wrong tries. A new request replaces the previous code. Mail may not leave the server until a provider is configured, so the app does not promise anything beyond that sentence.
+
+`POST https://170-64-148-102.sslip.io/api/mistletoe/restore/verify`
+
+Body: `{"email":"grower@example.com","code":"123456"}` (`code` is 6 digits).
+
+- **200** `{ok:true, marks, sessions}` in the same shapes as `my-marks`, plus `deviceId` (UUID) on each mark and each session. The set covers every device that shared from that email. The app previews and merges by mark id. If every restored mark has the same `deviceId`, it offers **Use this device id**. More than one device id is not adopted automatically.
+- **400** bad email.
+- **401** `{error:"invalid_code"}` for a wrong, expired or used code, or an email that is not on file. The app shows `Code didn't work. Check it or request a new one.`
+- **429** as above.
+
+The code field is a numeric entry with `autocomplete="one-time-code"`. The email field is prefilled from the address saved at the gate.
+
+**429** rate limited. Honour `Retry-After` (delta-seconds or HTTP-date). The app shows `Try again in N minutes.`
+
+**405** any method other than GET.
+
+Restored marks are stored with `imported: true`. They are not queued, and a later severity edit does not queue them either.
+
 ## Files
-`index.html`, `style.css`, `app.js` (shell, Mark mode, shared GPS, wake lock), `find.js` (Find mode), `geo.js` (haversine/bearing/alert logic), `kml.js` (KML build/parse), `manifest.json`, `img/` (Agronica website photos as dark-overlaid backgrounds and the white `agronica-logo.svg`, from agronicaag.com; the logo is shown full-strength in the header and at ~55% opacity as a brand mark at the top of each view), `map.js` (Leaflet satellite map component), `extras.js` (About, Help bot, ad strip), `ads.json`, `vendor/leaflet/` (Leaflet 1.9.4, BSD-2, vendored - no CDN), `sw.js` (service worker, cache `mistletoe-marker-v16`), `config.js` + `share.js` (research data sharing), `icons/`. Paths are relative so the app works under a subpath.
+`index.html`, `style.css`, `app.js` (shell, Mark mode, shared GPS, wake lock), `find.js` (Find mode), `geo.js` (haversine/bearing/alert logic), `kml.js` (KML build/parse), `manifest.json`, `img/` (Agronica website photos as dark-overlaid backgrounds and the white `agronica-logo.svg`, from agronicaag.com; the logo is shown full-strength in the header and at ~55% opacity as a brand mark at the top of each view), `map.js` (Leaflet satellite map component), `extras.js` (About, Help bot, ad strip), `ads.json`, `vendor/leaflet/` (Leaflet 1.9.4, BSD-2, vendored - no CDN), `sw.js` (service worker, cache `mistletoe-marker-v17`), `config.js` + `share.js` (research data sharing), `backup.js` (persist, KML backup, IndexedDB safety copy, restore), `icons/`. Paths are relative so the app works under a subpath.
 
 ## Updates
 The service worker uses `skipWaiting` + `clients.claim`; the app shell (html/js/css/manifest) is network-first with a 3 s timeout (cache fallback offline). When a new version takes over the page reloads itself ("App updated - reloading...") - or, if GPS is running, as soon as it is stopped. Bump `CACHE` in `sw.js` on every release.
@@ -59,8 +140,11 @@ The app icon (`icons/`) is a circular crop of a real photograph of macadamia lea
 ```
 npm i @xmldom/xmldom puppeteer-core            # somewhere on NODE_PATH (the UI test serves stub map tiles itself - no internet needed)
 NODE_PATH=... node tests/logic.test.js         # geo + KML logic
+NODE_PATH=... node tests/share.test.js         # research upload
+NODE_PATH=... node tests/backup.test.js        # backup, restore contract, no re-upload
 python3 -m http.server 8123 &                  # then:
 NODE_PATH=... node tests/ui.test.js            # headless Chrome with simulated GPS
+NODE_PATH=... node tests/backup.ui.test.js     # persist, STOP backup, restore screens
 ```
 
 ## Credits

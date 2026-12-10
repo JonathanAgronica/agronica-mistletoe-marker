@@ -23,6 +23,7 @@
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { msg('Storage full! Export KML now.'); }
     if (window.Find && window.Find.marksChanged) { try { window.Find.marksChanged(); } catch (e2) { console.error(e2); } }
+    try { if (window.Backup && window.Backup.stateSaved) window.Backup.stateSaved(); } catch (e3) { /* safety copy must never block marking */ }
   }
   var msgT;
   function msg(t, ms) {
@@ -85,6 +86,7 @@
     tickTimer = setInterval(tick, 2000);
     setStartBtn(true);
     render();
+    try { if (window.Backup && window.Backup.sessionStarted) window.Backup.sessionStarted(); } catch (e) { /* persist must never block START */ }
   }
   function stop() {
     running = false;
@@ -92,6 +94,7 @@
     gpsStop('mark');
     setStartBtn(false);
     render();
+    try { if (window.Backup && window.Backup.sessionStopped) window.Backup.sessionStopped(); } catch (e) { /* backup offer must never block STOP */ }
   }
   function setStartBtn(on) {
     var b = $('startStop');
@@ -150,12 +153,13 @@
     if (!running) { msg('Press START first'); return; }
     var p = at || lastPos;
     if (!p || (!at && !haveFix())) { msg('No GPS fix yet – mark not recorded', 5000); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); return; }
-    var m = { id: newId(), side: side, n: nextN(), lat: p.lat, lon: p.lon, acc: p.acc, ts: Date.now() };
+    var m = { id: newId(), sessionId: sessionId(), side: side, n: nextN(), lat: p.lat, lon: p.lon, acc: p.acc, ts: Date.now() };
     if (cat) m.cat = cat;
     if (state.variety) m.variety = state.variety;
     m.name = KML.markName(m);
     state.marks.push(m);
     save();
+    try { if (window.Backup && window.Backup.markRecorded) window.Backup.markRecorded(); } catch (e) { /* nudge must never block a mark */ }
     if (window.Share) { window.Share.markAdded(m, sessionId()); if (!cat) window.Share.showSeverity(m); }
     if (navigator.vibrate) navigator.vibrate(side === 'L' ? 80 : [60, 40, 60]);
     flash(side, m.name, !!cat);
@@ -269,14 +273,20 @@
     return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
   }
   var KML_TYPE = 'application/vnd.google-earth.kml+xml';
-  function shareKml(kml, fname, title, text) {
+  function shareKml(kml, fname, title, text, done) {
     var file;
     try { file = new File([kml], fname, { type: KML_TYPE }); } catch (e) { file = null; }
+    function finish(ok) { if (typeof done === 'function') try { done(!!ok); } catch (e) { /* ignore */ } }
     if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
       navigator.share({ files: [file], title: title, text: text })
-        .catch(function (e) { if (e && e.name !== 'AbortError') download(kml, fname, KML_TYPE); });
+        .then(function () { finish(true); })
+        .catch(function (e) {
+          if (e && e.name === 'AbortError') { finish(false); return; }
+          download(kml, fname, KML_TYPE); finish(true);
+        });
     } else {
       download(kml, fname, KML_TYPE);
+      finish(true);
     }
   }
   function exportKml() {
@@ -292,6 +302,46 @@
     msg('Downloaded ' + fname, 6000); toast('Downloaded ' + fname);
   }
   function key(m) { return (m.side || 'L') + '|' + m.ts + '|' + m.lat.toFixed(6) + '|' + m.lon.toFixed(6); }
+  // Restore merges by mark id (position only when a mark has no id). Never deletes what is already here.
+  function addRestored(marks, tracks, opts) {
+    opts = opts || {};
+    var haveId = {}, havePos = {};
+    function pk(m) { return (window.Backup && window.Backup.posKey) ? window.Backup.posKey(m) : key(m); }
+    state.marks.forEach(function (m) { if (m.id) haveId[String(m.id)] = 1; havePos[pk(m)] = 1; });
+    var added = 0, dup = 0;
+    (marks || []).forEach(function (src) {
+      if (!src || !isFinite(src.lat) || !isFinite(src.lon)) return;
+      var m = {};
+      ['id', 'sessionId', 'side', 'cat', 'n', 'name', 'lat', 'lon', 'acc', 'ts', 'sev', 'variety', 'status', 'foundTs'].forEach(function (k) { if (src[k] != null && src[k] !== '') m[k] = src[k]; });
+      m.lat = +src.lat; m.lon = +src.lon; m.ts = src.ts || 0;
+      if (m.side !== 'L' && m.side !== 'R') m.side = 'L';
+      if (m.status !== 'found' && m.status !== 'treated') delete m.status;
+      else if (!m.foundTs) m.foundTs = m.ts || 0;
+      m.imported = true; m.restored = true;
+      if ((m.id && haveId[String(m.id)]) || (!m.id && havePos[pk(m)])) { dup++; return; }
+      if (m.id) haveId[String(m.id)] = 1;
+      havePos[pk(m)] = 1;
+      if (!m.n) m.n = nextN();
+      var keepName = m.name; delete m.name; m.name = keepName || KML.markName(m);
+      state.marks.push(m); added++;
+    });
+    var tAdded = 0;
+    (tracks || []).forEach(function (t) {
+      if (!t || !t.pts || !t.pts.length) return;
+      var sig = t.pts.length + '|' + t.pts[0].lat + '|' + t.pts[0].lon;
+      var sameLive = state.track.length && state.track.length === t.pts.length && state.track[0].lat === t.pts[0].lat && state.track[0].lon === t.pts[0].lon;
+      if (sameLive || state.extraTracks.some(function (x) { return x.sig === sig; })) return;
+      if (!state.track.length && (t.primary || t.name === 'Track')) {
+        state.track = t.pts.map(function (p) { return { lat: p.lat, lon: p.lon, acc: p.acc, ts: p.ts }; });
+        tAdded++; return;
+      }
+      state.extraTracks.push({ name: t.name || 'Imported track', pts: t.pts, sig: sig }); tAdded++;
+    });
+    if (opts.variety && !state.variety) state.variety = opts.variety;
+    state.marks.sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
+    save(); render();
+    return { added: added, dup: dup, tracks: tAdded };
+  }
   function importKml(text) {
     var res;
     try { res = KML.parseKml(text); } catch (e) { msg('Could not read KML: ' + e.message, 6000); return; }
@@ -354,7 +404,9 @@
       last: function () { return lastPos; }, status: function () { return statusKind; } },
     shareKml: shareKml, download: download, toast: toast, setView: setView, stamp: stamp,
     setSeverity: setSeverity, getVariety: getVariety, setVariety: setVariety, sessionId: sessionId,
-    marks: function () { return state.marks; }, sessionName: function () { return 'Current marks (' + KML.fmtLocal(state.created || Date.now()).slice(0, 16) + ')'; } };
+    marks: function () { return state.marks; }, sessionName: function () { return 'Current marks (' + KML.fmtLocal(state.created || Date.now()).slice(0, 16) + ')'; },
+    snapshot: function () { return JSON.parse(JSON.stringify({ marks: state.marks, track: state.track, extraTracks: state.extraTracks, created: state.created, variety: state.variety || '' })); },
+    addRestored: addRestored };
 
   if (!window.isSecureContext && location.hostname !== 'localhost') msg('GPS requires HTTPS – open the https:// address', 10000);
   render();

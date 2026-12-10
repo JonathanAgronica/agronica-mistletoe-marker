@@ -59,6 +59,12 @@
     function saveQ() { write(QKEY, Q); onChange(); }
 
     function deviceId() { if (!S.deviceId || !UUID_RE.test(S.deviceId)) { S.deviceId = uuid(); saveS(); } return S.deviceId; }
+    function adoptDeviceId(id) {
+      id = String(id || '').trim();
+      if (!UUID_RE.test(id)) return false;
+      if (S.deviceId !== id) { S.deviceId = id; saveS(); }
+      return true;
+    }
     function settings() { return Object.assign({}, S); }
     function setProfile(p) {
       if (p && p.email != null && !validEmail(p.email)) return false;   // never store a blank or invalid address, and don't apply the rest of the edit
@@ -97,7 +103,7 @@
       Q.marks.push(entryFor(m, sid || 'unknown')); saveQ(); kick(); return true;
     }
     function updateMark(m, sid) {      // severity / variety / status changed after the mark was made
-      if (!S.optIn || !m || !m.id) return;
+      if (!S.optIn || !m || m.imported || !m.id) return;   // imported / restored marks are never queued, same as enqueueMark
       var id = cleanId(m.id), q = findMark(id);
       if (q) { var e = entryFor(m, q.sid); e.qts = now(); Q.marks[Q.marks.indexOf(q)] = e; saveQ(); kick(); return; }
       if (isSent(id)) { Q.sent.splice(Q.sent.indexOf(id), 1); Q.marks.push(entryFor(m, sid || 'unknown')); saveQ(); kick(); }
@@ -329,7 +335,7 @@
       return { optIn: S.optIn, asked: S.asked, queuedMarks: Q.marks.length, queuedTrack: Q.track.length, lastSync: S.lastSync, lastError: S.lastError, fails: S.fails,
         retryAt: S.retryAt, pendingAccess: Q.access.length, canRequest: canRequest(), deviceId: S.deviceId, dropped: Q.dropped.length, access: a.status };
     }
-    return { settings: settings, setProfile: setProfile, hasEmail: hasEmail, setOptIn: setOptIn, markAsked: markAsked, deviceId: deviceId, defaultVariety: defaultVariety,
+    return { settings: settings, setProfile: setProfile, hasEmail: hasEmail, setOptIn: setOptIn, markAsked: markAsked, deviceId: deviceId, adoptDeviceId: adoptDeviceId, defaultVariety: defaultVariety,
       enqueueMark: enqueueMark, updateMark: updateMark, removeMark: removeMark, addTrack: addTrack, flush: flush, kick: kick, status: status,
       canRequest: canRequest, requestAccess: requestAccess, flushAccess: flushAccess, checkAccess: checkAccess, accessInfo: accessInfo, fetchDownload: fetchDownload,
       mailtoUrl: mailtoUrl, buildPayload: buildPayload, queue: function () { return Q; } };
@@ -431,6 +437,7 @@
     }
     $('shMsg').textContent = ''; $('shEmail').removeAttribute('aria-invalid');
     C.setOptIn(on); C.markAsked();
+    try { if (window.Backup && window.Backup.requestPersist) window.Backup.requestPersist(); } catch (e) { /* storage pin must never block the gate */ }
     if (window.App && window.App.getVariety && !window.App.getVariety() && C.defaultVariety()) window.App.setVariety(C.defaultVariety());
     var msgTxt = on ? (was ? 'Saved - sharing stays ON' : 'Thanks! Sharing is ON - your new marks will be sent to Agronica') : (was ? 'Sharing turned OFF - queue cleared' : 'Saved - sharing is OFF');
     hideShare();
@@ -555,6 +562,7 @@
   root.Share = { core: C, openShare: openShare, closeShare: closeShare, markAdded: function (m, sid) { C.enqueueMark(m, sid); },
     markUpdated: function (m, sid) { C.updateMark(m, sid); }, markRemoved: function (id) { C.removeMark(id); },
     trackPoint: function (p, sid) { C.addTrack(p, sid); }, showSeverity: showSeverity, hideSeverity: hideSeverity, newId: newId,
-    defaultVariety: function () { return C.defaultVariety(); }, syncVarietyUi: syncVarietyUi, VARIETIES: VARIETIES };
+    defaultVariety: function () { return C.defaultVariety(); }, syncVarietyUi: syncVarietyUi, VARIETIES: VARIETIES,
+    adoptDeviceId: function (id) { var ok = C.adoptDeviceId(id); refresh(); if (root.Backup && root.Backup.refresh) root.Backup.refresh(); return ok; } };
   init();
 })(typeof self !== 'undefined' ? self : this);

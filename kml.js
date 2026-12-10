@@ -80,6 +80,8 @@
     out.push('<Document>');
     out.push('<name>' + esc(opts.name || 'Agronica Mistletoe Marker') + '</name>');
     out.push('<description>Exported ' + esc(fmtLocal(Date.now())) + ' - ' + marks.length + ' marks</description>');
+    var dev = opts.deviceId || session.deviceId || '';
+    if (dev) out.push('<ExtendedData><Data name="deviceId"><value>' + esc(dev) + '</value></Data></ExtendedData>');
     ['L', 'R'].forEach(function (s) {
       out.push('<Style id="mark' + s + '"><IconStyle><color>' + COLOURS[s] + '</color><scale>1.2</scale>' +
         '<Icon><href>' + ICON + '</href></Icon></IconStyle>' +
@@ -99,11 +101,14 @@
       out.push('<TimeStamp><when>' + new Date(m.ts).toISOString() + '</when></TimeStamp>');
       out.push('<styleUrl>#' + (m.cat && catById(m.cat) ? 'cat-' + m.cat + '-' + (m.side === 'L' ? 'L' : 'R') : 'mark' + (m.side === 'L' ? 'L' : 'R')) + '</styleUrl>');
       out.push('<ExtendedData>' +
+        (m.id ? '<Data name="id"><value>' + esc(m.id) + '</value></Data>' : '') +
+        (m.sessionId ? '<Data name="sessionId"><value>' + esc(m.sessionId) + '</value></Data>' : '') +
         '<Data name="side"><value>' + m.side + '</value></Data>' +
         (m.cat && catById(m.cat) ? '<Data name="cat"><value>' + m.cat + '</value></Data>' + '<Data name="category"><value>' + esc(catLabel(m.cat)) + '</value></Data>' : '') +
         '<Data name="n"><value>' + m.n + '</value></Data>' +
         '<Data name="accuracy"><value>' + (m.acc == null ? '' : m.acc) + '</value></Data>' +
         '<Data name="ts"><value>' + m.ts + '</value></Data>' + sevData(m) +
+        (m.status === 'found' || m.status === 'treated' ? '<Data name="status"><value>' + m.status + '</value></Data>' : '') +
         '</ExtendedData>');
       out.push('<Point><coordinates>' + m.lon.toFixed(7) + ',' + m.lat.toFixed(7) + ',0</coordinates></Point>');
       out.push('</Placemark>');
@@ -178,6 +183,8 @@
         var foundTs = parseInt(data.foundTs, 10) || 0;
         var mk = { side: side, cat: cat, n: n, name: pts.length > 1 ? (name || '') + ' #' + (pi + 1) : name, lat: lat, lon: lon,
           acc: isNaN(acc) ? null : acc, ts: ts, imported: true, status: status, foundTs: foundTs };
+        if (data.id) mk.id = String(data.id).slice(0, 64);
+        if (data.sessionId) mk.sessionId = String(data.sessionId).slice(0, 64);
         var sv = (data.severity || '').toLowerCase(); if (SEVS.indexOf(sv) >= 0) mk.sev = sv;
         if (data.variety) mk.variety = data.variety;
         marks.push(mk);
@@ -190,7 +197,23 @@
         if (p.length) tracks.push({ name: name || 'Imported track', pts: p });
       });
     });
-    return { marks: marks, tracks: tracks };
+    return { marks: marks, tracks: tracks, deviceId: documentDeviceId(doc) };
+  }
+  function documentDeviceId(doc) {
+    var datas = kids(doc, 'Data'), i, d, p, name, inMark;
+    for (i = 0; i < datas.length; i++) {
+      d = datas[i];
+      name = d.getAttribute && d.getAttribute('name');
+      if (name !== 'deviceId') continue;
+      inMark = false;
+      p = d.parentNode;
+      while (p) {
+        if (p.nodeName && /placemark/i.test(p.nodeName)) { inMark = true; break; }
+        p = p.parentNode;
+      }
+      if (!inMark) return text(d, 'value');
+    }
+    return '';
   }
   function parseKml(str, DOMParserCtor) {
     var P = DOMParserCtor || root.DOMParser;
@@ -225,7 +248,10 @@
       out.push('<Placemark><name>' + esc(nm) + '</name><description>' + esc(desc) + '</description>');
       if (p.ts) out.push('<TimeStamp><when>' + new Date(p.ts).toISOString() + '</when></TimeStamp>');
       out.push('<styleUrl>#' + (p.status ? 'found' : p.cat && catById(p.cat) ? 'cat-' + p.cat + '-' + (p.side === 'L' ? 'L' : 'R') : 'mark' + (p.side || 'U')) + '</styleUrl>');
-      out.push('<ExtendedData><Data name="side"><value>' + (p.side || '') + '</value></Data>' +
+      out.push('<ExtendedData>' +
+        (p.id ? '<Data name="id"><value>' + esc(p.id) + '</value></Data>' : '') +
+        (p.sessionId ? '<Data name="sessionId"><value>' + esc(p.sessionId) + '</value></Data>' : '') +
+        '<Data name="side"><value>' + (p.side || '') + '</value></Data>' +
         (p.cat && catById(p.cat) ? '<Data name="cat"><value>' + p.cat + '</value></Data><Data name="category"><value>' + esc(catLabel(p.cat)) + '</value></Data>' : '') +
         '<Data name="n"><value>' + (p.n || '') + '</value></Data>' +
         '<Data name="accuracy"><value>' + (p.acc == null ? '' : p.acc) + '</value></Data>' +
