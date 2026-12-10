@@ -5,7 +5,7 @@ const SH = require('../share.js'), KML = require('../kml.js'), CFG = require('..
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; }; const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); n++; };
 
 // config
-eq(CFG.INGEST_URL, 'https://170-64-148-102.sslip.io/api/mistletoe/submit'); eq(CFG.INGEST_KEY, 'mm-f1e22c16ccf1fe6050906fae'); eq(CFG.APP_VERSION, 'v15'); ok(/access-status$/.test(CFG.ACCESS_STATUS_URL)); ok(/access-request$/.test(CFG.ACCESS_URL));
+eq(CFG.INGEST_URL, 'https://170-64-148-102.sslip.io/api/mistletoe/submit'); eq(CFG.INGEST_KEY, 'mm-f1e22c16ccf1fe6050906fae'); eq(CFG.APP_VERSION, 'v16'); ok(/access-status$/.test(CFG.ACCESS_STATUS_URL)); ok(/access-request$/.test(CFG.ACCESS_URL));
 
 function mem() { const d = {}; return { getItem: k => (k in d ? d[k] : null), setItem: (k, v) => { d[k] = String(v); }, _d: d }; }
 function mk(opts = {}) {
@@ -43,7 +43,7 @@ const mark = (id, o = {}) => Object.assign({ id, side: 'L', n: 1, lat: -25.1, lo
   const c = a.calls[0], p = c.body;
   eq(c.url, CFG.INGEST_URL); eq(c.o.method, 'POST'); eq(c.o.headers['Content-Type'], 'application/json'); eq(c.o.headers['X-Ingest-Key'], 'mm-f1e22c16ccf1fe6050906fae');
   ok(SH.UUID_RE.test(p.deviceId)); eq(Object.keys(p).sort(), ['appVersion', 'consent', 'contact', 'deviceId', 'district', 'marks', 'sessionId', 'submittedAt', 'track', 'variety'].sort());
-  eq(p.consent, true); eq(p.appVersion, 'v15'); eq(p.sessionId, 'S1'); eq(p.contact, { name: 'Jo', email: 'jo@x.com', farm: 'Jo Farm' }); eq(p.district, 'Bundaberg'); eq(p.variety, 'A16');
+  eq(p.consent, true); eq(p.appVersion, 'v16'); eq(p.sessionId, 'S1'); eq(p.contact, { name: 'Jo', email: 'jo@x.com', farm: 'Jo Farm' }); eq(p.district, 'Bundaberg'); eq(p.variety, 'A16');
   eq(p.marks[0], { id: 'm1', lat: -25.1, lon: 152.3, accuracy: 4.2, side: 'L', category: 'mistletoe', time: '2023-11-14T22:13:20.000Z', status: 'found', severity: 'heavy', variety: 'A4' });
   eq(p.marks.map(m => m.category), ['mistletoe', 'broken-irrigation', 'nutrition', 'phytophthora']); eq(p.marks[1].side, 'R'); ok(!('severity' in p.marks[1]) && !('sid' in p.marks[1]) && !('qts' in p.marks[1]));
   eq(p.track.length, 2); eq(Object.keys(p.track[0]).sort(), ['lat', 'lon', 'time']);
@@ -185,6 +185,25 @@ const mark = (id, o = {}) => Object.assign({ id, side: 'L', n: 1, lat: -25.1, lo
   const fk = KML.buildFindKml({ points: pr.marks, track: [] }, {}); pr = KML.parseKml(fk, DOMParser); eq(pr.marks.map(m => m.sev), ['heavy', undefined, 'light']); eq(pr.marks[2].variety, 'My <own> & variety');
   eq(KML.parseKml(kml.replace(/<value>heavy</, '<value>BOGUS<'), DOMParser).marks[0].sev, undefined, 'unknown severity ignored');
   eq(KML.parseKml(kml.replace(/<value>heavy</, '<value>Heavy<'), DOMParser).marks[0].sev, 'heavy');
+
+  // ---- email is required to store a profile, and a blank/invalid value cannot clear a saved one
+  let em = mk();
+  eq(em.core.hasEmail(), false);
+  eq(em.core.setProfile({ name: 'A', email: '' }), false); eq(em.core.settings().email, ''); eq(em.core.settings().name, '', 'invalid email does not apply the rest of the edit');
+  eq(em.core.setProfile({ name: 'A', email: 'not-an-email' }), false); eq(em.core.settings().name, '');
+  eq(em.core.setProfile({ name: 'Pat', email: '  pat@farm.test  ', farm: 'Pat Macs', district: 'Gympie' }), true);
+  eq(em.core.settings().email, 'pat@farm.test'); eq(em.core.settings().name, 'Pat'); eq(em.core.hasEmail(), true);
+  eq(em.core.setProfile({ email: '   ', name: 'Nope' }), false); eq(em.core.settings().email, 'pat@farm.test'); eq(em.core.settings().name, 'Pat');
+  eq(em.core.setProfile({ name: 'Pat Farmer' }), true); eq(em.core.settings().name, 'Pat Farmer'); eq(em.core.settings().email, 'pat@farm.test');
+  // upgrade: asked, opted in, no email — adding an email keeps the queue, profile and device id
+  const upSt = mem();
+  upSt.setItem('agronica-mistletoe-share-v1', JSON.stringify({ asked: true, optIn: true, email: '', name: 'Pat', farm: 'F', district: 'Gympie', variety: 'A4', deviceId: '01234567-89ab-4def-8123-456789abcdef', lastSync: 1700000000000 }));
+  upSt.setItem('agronica-mistletoe-queue-v1', JSON.stringify({ marks: [{ id: 'keep-me', lat: -25, lon: 152, side: 'L', category: 'mistletoe', time: '2023-11-14T22:13:20.000Z', sid: 'S1', qts: 1 }], track: [{ lat: -25, lon: 152, time: 't', sid: 'S1' }], sent: [], access: [] }));
+  const up = mk({ storage: upSt });
+  eq(up.core.hasEmail(), false); eq(up.core.settings().asked, true); eq(up.core.settings().optIn, true); eq(up.core.status().queuedMarks, 1); eq(up.core.queue().track.length, 1);
+  eq(up.core.setProfile({ email: 'pat@farm.test' }), true);
+  eq(up.core.settings().email, 'pat@farm.test'); eq(up.core.settings().name, 'Pat'); eq(up.core.settings().farm, 'F'); eq(up.core.settings().district, 'Gympie'); eq(up.core.settings().variety, 'A4');
+  eq(up.core.deviceId(), '01234567-89ab-4def-8123-456789abcdef'); eq(up.core.status().optIn, true); eq(up.core.status().queuedMarks, 1); eq(up.core.queue().track.length, 1);
 
   // ---- Macca FAQ covers data sharing (extras.js needs a DOM; check source + keyword routing)
   const src = require('fs').readFileSync(require('path').join(__dirname, '../extras.js'), 'utf8');
